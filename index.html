@@ -57,7 +57,7 @@ header small{font-weight:400;color:#8e8e8e}
 <div id="history"></div>
 <div class="key">Provider<br><select id="provider" style="width:100%;margin-top:6px;padding:7px;border:1px solid #d9d9d9;border-radius:8px">
 <option value="auto">Free, no key (Kilo, then Pollinations)</option>
-<option value="groq">Groq — free key, fastest, 14,400/day</option>
+<option value="groq">Groq — free key, fastest, 1,000/day</option>
 <option value="openrouter">OpenRouter — free key, 50/day</option>
 <option value="pollinations">Pollinations — free key, skips 45s wait</option>
 </select>
@@ -164,7 +164,7 @@ async function ask(){
   var done = false;
   // 1. Keyed provider first, if chosen
   if(provider==='groq' && key){
-    try{ messages[messages.length-1].content = await tryOpenAI('https://api.groq.com/openai/v1/chat/completions','llama-3.1-8b-instant',hist,key); done=true; }catch(e){}
+    try{ messages[messages.length-1].content = await tryOpenAI('https://api.groq.com/openai/v1/chat/completions','openai/gpt-oss-20b',hist,key); done=true; }catch(e){}
   }
   if(!done && provider==='openrouter' && key){
     try{ messages[messages.length-1].content = await tryOpenAI('https://openrouter.ai/api/v1/chat/completions','openrouter/free',hist,key); done=true; }catch(e){}
