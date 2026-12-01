@@ -55,8 +55,15 @@ header small{font-weight:400;color:#8e8e8e}
 <div class="logo"><span>n</span> not GPT</div>
 <div class="newchat" id="newChat"><span class="icon">＋</span> New chat</div>
 <div id="history"></div>
-<div class="key">Pollinations key (optional)<input id="key" type="password" placeholder="Paste key to skip the 45s limit"><br><a href="https://enter.pollinations.ai/" target="_blank">Get a free key</a> — stored only in this browser.</div>
-<div class="user">Free, no account — 1 reply every 45s without a key</div>
+<div class="key">Provider<br><select id="provider" style="width:100%;margin-top:6px;padding:7px;border:1px solid #d9d9d9;border-radius:8px">
+<option value="auto">Free, no key (Kilo, then Pollinations)</option>
+<option value="groq">Groq — free key, fastest, 14,400/day</option>
+<option value="openrouter">OpenRouter — free key, 50/day</option>
+<option value="pollinations">Pollinations — free key, skips 45s wait</option>
+</select>
+<input id="key" type="password" placeholder="Paste API key here (if needed)">
+<br><a href="https://console.groq.com/keys" target="_blank">Get a free Groq key</a> · <a href="https://openrouter.ai/keys" target="_blank">OpenRouter key</a> · <a href="https://enter.pollinations.ai/" target="_blank">Pollinations key</a><br>Keys are stored only in this browser.</div>
+<div class="user">Free, no account needed for the default provider</div>
 </aside>
 <main>
 <header>not GPT <small>⌄</small></header>
@@ -78,10 +85,22 @@ header small{font-weight:400;color:#8e8e8e}
 <script>
 var chats = JSON.parse(localStorage.getItem('notgpt-chats') || '[]');
 var keyInput = document.getElementById('key');
+var providerSel = document.getElementById('provider');
 keyInput.value = localStorage.getItem('notgpt-key') || '';
+providerSel.value = localStorage.getItem('notgpt-provider') || 'auto';
 keyInput.addEventListener('change', function(){ localStorage.setItem('notgpt-key', keyInput.value.trim()); });
+providerSel.addEventListener('change', function(){ localStorage.setItem('notgpt-provider', providerSel.value); });
 function pollHeaders(){ var h={'Content-Type':'application/json'}; var k=localStorage.getItem('notgpt-key'); if(k) h['Authorization']='Bearer '+k; return h; }
 function rateWait(t){ var m=/wait (\d+) seconds/.exec(t||''); return m?parseInt(m[1],10):45; }
+async function tryOpenAI(url, model, msgs, key){
+  var h={'Content-Type':'application/json'}; if(key) h['Authorization']='Bearer '+key;
+  var res=await fetch(url,{method:'POST',headers:h,body:JSON.stringify({model:model,messages:msgs})});
+  if(!res.ok) throw new Error('HTTP '+res.status);
+  var j=await res.json();
+  var c=j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+  if(!c) throw new Error('empty');
+  return c;
+}
 var current = null;
 var messages = [];
 var box = document.getElementById('messages');
@@ -139,27 +158,44 @@ async function ask(){
   messages.push({role:'assistant',content:'...'});
   render();
   var last = box.lastElementChild;
-  try{
-    var res=await fetch('https://text.pollinations.ai/',{method:'POST',headers:pollHeaders(),body:JSON.stringify({model:'openai',messages:messages.slice(0,-1)})});
-    var reply=await res.text(); if(!reply) throw new Error('empty');
-    if(reply.indexOf('Free limit reached')!==-1){
-      messages.pop();
-      messages.push({role:'assistant',content:'Free limit: 1 reply every 45 seconds. Try again in about '+rateWait(reply)+' seconds — or paste a free Pollinations key in the sidebar to skip the wait.'});
-    } else {
-      messages[messages.length-1].content=reply;
-    }
-  }catch(e){
+  var provider = localStorage.getItem('notgpt-provider') || 'auto';
+  var key = (localStorage.getItem('notgpt-key') || '').trim();
+  var hist = messages.slice(0,-1);
+  var done = false;
+  // 1. Keyed provider first, if chosen
+  if(provider==='groq' && key){
+    try{ messages[messages.length-1].content = await tryOpenAI('https://api.groq.com/openai/v1/chat/completions','llama-3.1-8b-instant',hist,key); done=true; }catch(e){}
+  }
+  if(!done && provider==='openrouter' && key){
+    try{ messages[messages.length-1].content = await tryOpenAI('https://openrouter.ai/api/v1/chat/completions','openrouter/free',hist,key); done=true; }catch(e){}
+  }
+  if(!done && provider==='pollinations' && key){
     try{
-      var h2={}; var k2=localStorage.getItem('notgpt-key'); if(k2) h2['Authorization']='Bearer '+k2;
-      var res2=await fetch('https://text.pollinations.ai/'+encodeURIComponent(text)+'?model=openai',{headers:h2});
-      var reply2=await res2.text();
+      var res=await fetch('https://text.pollinations.ai/',{method:'POST',headers:pollHeaders(),body:JSON.stringify({model:'openai',messages:hist})});
+      var reply=await res.text(); if(reply) { messages[messages.length-1].content=reply; done=true; }
+    }catch(e){}
+  }
+  // 2. Free, no key: Kilo Gateway (Nemotron free, open model), then Pollinations
+  if(!done && (provider==='auto')){
+    try{ messages[messages.length-1].content = await tryOpenAI('https://api.kilo.ai/api/gateway/v1/chat/completions','nvidia/nemotron-3.5-lightning:free',hist,''); done=true; }catch(e){}
+  }
+  if(!done){
+    try{
+      var res2=await fetch('https://text.pollinations.ai/',{method:'POST',headers:pollHeaders(),body:JSON.stringify({model:'openai',messages:hist})});
+      var reply2=await res2.text(); if(!reply2) throw new Error('empty');
       if(reply2.indexOf('Free limit reached')!==-1){
         messages.pop();
-        messages.push({role:'assistant',content:'Free limit: 1 reply every 45 seconds. Try again in about '+rateWait(reply2)+' seconds — or paste a free Pollinations key in the sidebar to skip the wait.'});
+        messages.push({role:'assistant',content:'Free limit: Pollinations allows 1 reply every 45 seconds without a key. Try again in about '+rateWait(reply2)+' seconds — or pick Groq in the sidebar and paste a free key there, it allows 14,400 replies a day.'});
       } else {
         messages[messages.length-1].content=reply2;
       }
-    }catch(e2){ messages[messages.length-1].content='Sorry, that failed. Try again.'; }
+      done=true;
+    }catch(e){
+      try{
+        var res3=await fetch('https://text.pollinations.ai/'+encodeURIComponent(text)+'?model=openai');
+        messages[messages.length-1].content=await res3.text(); done=true;
+      }catch(e2){ messages[messages.length-1].content='Sorry, that failed. Try again in a few seconds, or add a free Groq key in the sidebar.'; }
+    }
   }
   save(); render();
 }
