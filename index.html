@@ -1,63 +1,146 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chat</title>
+<title>not GPT</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#212121;background:#fff;display:flex;height:100dvh;overflow:hidden}
+aside{width:260px;background:#f9f9f9;flex-shrink:0;display:flex;flex-direction:column;padding:12px 10px;gap:4px}
+aside .logo{display:flex;align-items:center;gap:8px;padding:8px 10px;font-weight:600;font-size:15px}
+aside .logo span{width:28px;height:28px;border:1.5px solid #212121;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:13px}
+.newchat{display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;cursor:pointer;font-size:14px}
+.newchat:hover{background:#ececec}
+.newchat .icon{width:28px;height:28px;border:1px solid #d9d9d9;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:#fff}
+#history{flex:1;overflow-y:auto;margin-top:8px}
+#history div{padding:9px 10px;border-radius:8px;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+#history div:hover{background:#ececec}
+#history div.active{background:#ececec}
+aside .user{padding:10px;font-size:14px;color:#666}
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+header{padding:14px 20px;font-size:18px;font-weight:600;color:#5d5d5d;display:flex;align-items:center;gap:6px}
+header small{font-weight:400;color:#8e8e8e}
+#chat{flex:1;overflow-y:auto;padding:20px}
+.center{max-width:768px;margin:0 auto}
+#welcome{max-width:768px;margin:18vh auto 0;text-align:center}
+#welcome h1{font-size:32px;font-weight:500;margin-bottom:32px}
+.chips{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.chips button{border:1px solid #e5e5e5;background:#fff;border-radius:20px;padding:10px 14px;font-size:14px;cursor:pointer}
+.chips button:hover{background:#f9f9f9}
+.msg{max-width:768px;margin:0 auto 28px;line-height:1.6;font-size:16px}
+.msg.user{display:flex;justify-content:flex-end}
+.msg.user .bubble{background:#f0f0f0;border-radius:20px;padding:10px 16px;max-width:80%;white-space:pre-wrap}
+.msg.ai .avatar{width:28px;height:28px;border:1.5px solid #212121;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:8px}
+.msg.ai pre{background:#f7f7f7;padding:12px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:14px}
+.msg.ai code{font-family:ui-monospace,Menlo,monospace;font-size:14px}
+.msg.ai p{margin:0 0 12px}
+.typing{color:#888}
+#composer{padding:0 20px 12px}
+.box{max-width:768px;margin:0 auto;background:#fff;border:1px solid #e5e5e5;border-radius:28px;box-shadow:0 4px 20px rgba(0,0,0,.08);padding:10px 12px 10px 20px;display:flex;align-items:flex-end;gap:10px}
+.box textarea{flex:1;border:0;outline:0;resize:none;font:inherit;font-size:16px;line-height:1.5;max-height:200px;padding:6px 0}
+.box button{width:36px;height:36px;border:0;border-radius:50%;background:#000;color:#fff;font-size:18px;cursor:pointer;flex-shrink:0}
+.box button:disabled{background:#d9d9d9;color:#fff;cursor:default}
+.disclaimer{max-width:768px;margin:10px auto 0;text-align:center;font-size:12px;color:#8e8e8e}
+@media(max-width:700px){aside{display:none}#welcome h1{font-size:26px}}
+</style>
 </head>
 <body>
-<h1>Chat</h1>
-<p>A chat with an AI. Free, no account.</p>
-<p><button id="new">New chat</button></p>
-<div id="messages"></div>
-<form id="form">
-<input id="input" type="text" placeholder="Message Chat" autocomplete="off" size="60">
-<button type="submit">Send</button>
-</form>
+<aside>
+<div class="logo"><span>n</span> not GPT</div>
+<div class="newchat" id="newChat"><span class="icon">＋</span> New chat</div>
+<div id="history"></div>
+<div class="user">Free, no account</div>
+</aside>
+<main>
+<header>not GPT <small>⌄</small></header>
+<div id="chat"><div class="center" id="messages"></div>
+<div id="welcome"><h1>What can I help with?</h1><div class="chips">
+<button data-q="Write a short poem about New York">Write a poem</button>
+<button data-q="Explain quantum computing in simple terms">Explain something</button>
+<button data-q="Give me a 3-day plan to learn Python">Make a plan</button>
+<button data-q="Write a Python function to sort a list">Write code</button>
+</div></div></div>
+<div id="composer">
+<div class="box">
+<textarea id="input" rows="1" placeholder="Ask anything"></textarea>
+<button id="send" disabled>↑</button>
+</div>
+<div class="disclaimer">not GPT can make mistakes. Check important info.</div>
+</div>
+</main>
 <script>
+var chats = JSON.parse(localStorage.getItem('notgpt-chats') || '[]');
+var current = null;
 var messages = [];
 var box = document.getElementById('messages');
+var welcome = document.getElementById('welcome');
 var input = document.getElementById('input');
-function add(role, text) {
-  var p = document.createElement('p');
-  var b = document.createElement('b');
-  b.textContent = role === 'user' ? 'You: ' : 'AI: ';
-  p.appendChild(b);
-  p.appendChild(document.createTextNode(text));
-  box.appendChild(p);
+var sendBtn = document.getElementById('send');
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function renderText(t){
+  var parts = t.split(/```/);
+  var html = '';
+  parts.forEach(function(p,i){
+    if(i%2===1){ html += '<pre><code>'+esc(p.replace(/^[a-z]+\n/i,''))+'</code></pre>'; }
+    else { html += esc(p).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\n/g,'<br>'); }
+  });
+  return html;
 }
-document.getElementById('new').onclick = function() {
-  messages = [];
-  box.innerHTML = '';
-  input.focus();
-};
-document.getElementById('form').onsubmit = async function(e) {
-  e.preventDefault();
-  var text = input.value.trim();
-  if (!text) return;
-  input.value = '';
-  messages.push({role: 'user', content: text});
-  add('user', text);
-  add('assistant', '...');
-  try {
-    var res = await fetch('https://text.pollinations.ai/', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({model: 'openai', messages: messages})
-    });
-    var reply = await res.text();
-    if (!reply) throw new Error('empty');
-    messages.push({role: 'assistant', content: reply});
-    box.lastChild.lastChild.textContent = reply;
-  } catch (err) {
-    var res2 = await fetch('https://text.pollinations.ai/' + encodeURIComponent(text) + '?model=openai');
-    var reply2 = await res2.text();
-    messages.push({role: 'assistant', content: reply2});
-    box.lastChild.lastChild.textContent = reply2;
+function render(){
+  box.innerHTML='';
+  welcome.style.display = messages.length ? 'none' : '';
+  messages.forEach(function(m){
+    var d=document.createElement('div');
+    d.className='msg '+m.role;
+    if(m.role==='user'){ d.innerHTML='<div class="bubble"></div>'; d.firstChild.textContent=m.content; }
+    else { d.innerHTML='<div class="avatar">n</div><div>'+renderText(m.content)+'</div>'; }
+    box.appendChild(d);
+  });
+  document.getElementById('chat').scrollTop = document.getElementById('chat').scrollHeight;
+  renderHistory();
+}
+function renderHistory(){
+  var h=document.getElementById('history'); h.innerHTML='';
+  chats.forEach(function(c){
+    var d=document.createElement('div');
+    d.textContent=c.title; d.className = current && c.id===current.id ? 'active' : '';
+    d.onclick=function(){ current=c; messages=c.messages; render(); };
+    h.appendChild(d);
+  });
+}
+function save(){
+  if(!current){ current={id:Date.now(), title:messages[0]?messages[0].content.slice(0,40):'New chat', messages:messages}; chats.unshift(current); }
+  current.messages=messages; current.title=messages[0]?messages[0].content.slice(0,40):'New chat';
+  localStorage.setItem('notgpt-chats', JSON.stringify(chats));
+  renderHistory();
+}
+function newChat(){ current=null; messages=[]; render(); input.focus(); }
+document.getElementById('newChat').onclick=newChat;
+document.querySelectorAll('.chips button').forEach(function(b){ b.onclick=function(){ input.value=b.dataset.q; sendBtn.disabled=false; ask(); }; });
+input.addEventListener('input',function(){ sendBtn.disabled=!input.value.trim(); input.style.height='auto'; input.style.height=Math.min(input.scrollHeight,200)+'px'; });
+input.addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); if(input.value.trim()) ask(); } });
+sendBtn.onclick=ask;
+async function ask(){
+  var text=input.value.trim(); if(!text) return;
+  input.value=''; sendBtn.disabled=true; input.style.height='auto';
+  messages.push({role:'user',content:text});
+  messages.push({role:'assistant',content:'...'});
+  render();
+  var last = box.lastElementChild;
+  try{
+    var res=await fetch('https://text.pollinations.ai/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'openai',messages:messages.slice(0,-1)})});
+    var reply=await res.text(); if(!reply) throw new Error('empty');
+    messages[messages.length-1].content=reply;
+  }catch(e){
+    try{
+      var res2=await fetch('https://text.pollinations.ai/'+encodeURIComponent(text)+'?model=openai');
+      messages[messages.length-1].content=await res2.text();
+    }catch(e2){ messages[messages.length-1].content='Sorry, that failed. Try again.'; }
   }
-  input.focus();
-};
-input.focus();
+  save(); render();
+}
+render();
 </script>
 </body>
 </html>
