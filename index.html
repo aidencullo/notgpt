@@ -115,7 +115,7 @@ function renderText(t){
   var html = '';
   parts.forEach(function(p,i){
     if(i%2===1){ html += '<pre><code>'+esc(p.replace(/^[a-z]+\n/i,''))+'</code></pre>'; }
-    else { html += esc(p).replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\n/g,'<br>'); }
+    else { html += esc(p).replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/(^|<br>)[*-] /g,'$1• ').replace(/\n/g,'<br>'); }
   });
   return html;
 }
@@ -124,7 +124,7 @@ function render(){
   welcome.style.display = messages.length ? 'none' : '';
   messages.forEach(function(m){
     var d=document.createElement('div');
-    d.className='msg '+m.role;
+    d.className='msg '+(m.role==='assistant'?'ai':m.role);
     if(m.role==='user'){ d.innerHTML='<div class="bubble"></div>'; d.firstChild.textContent=m.content; }
     else { d.innerHTML='<div class="avatar">n</div><div class="body">'+renderText(m.content)+(m.via?'<div class="via">via '+m.via+'</div>':'')+'</div>'; }
     box.appendChild(d);
