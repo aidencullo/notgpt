@@ -46,7 +46,10 @@ header small{font-weight:400;color:#8e8e8e}
 #composer{padding:0 20px 12px}
 .box{max-width:768px;margin:0 auto;background:#fff;border:1px solid #e5e5e5;border-radius:28px;box-shadow:0 4px 20px rgba(0,0,0,.08);padding:10px 12px 10px 20px;display:flex;align-items:flex-end;gap:10px}
 .box textarea{flex:1;border:0;outline:0;resize:none;font:inherit;font-size:16px;line-height:1.5;max-height:200px;padding:6px 0}
-.box button{width:36px;height:36px;border:0;border-radius:50%;background:#000;color:#fff;font-size:18px;cursor:pointer;flex-shrink:0}
+.box button{width:36px;height:36px;border:0;border-radius:50%;background:#000;color:#fff;cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center}
+.box button svg{display:block}
+.box button.mic{background:#fff;border:1px solid #e5e5e5}
+.box button.mic.recording{background:#ffeded;border-color:#ff6b6b}
 .box button:disabled{background:#d9d9d9;color:#fff;cursor:default}
 .disclaimer{max-width:768px;margin:10px auto 0;text-align:center;font-size:12px;color:#8e8e8e}
 @media(max-width:700px){aside{display:none}#welcome h1{font-size:26px}}
@@ -79,7 +82,8 @@ header small{font-weight:400;color:#8e8e8e}
 <div id="composer">
 <div class="box">
 <textarea id="input" rows="1" placeholder="Ask anything"></textarea>
-<button id="send" disabled>↑</button>
+<button id="mic" class="mic" aria-label="Voice input"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#212121" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></button>
+<button id="send" disabled aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>
 </div>
 <div class="disclaimer">not GPT can make mistakes. Check important info.</div>
 </div>
@@ -153,6 +157,26 @@ document.querySelectorAll('.chips button').forEach(function(b){ b.onclick=functi
 input.addEventListener('input',function(){ sendBtn.disabled=!input.value.trim(); input.style.height='auto'; input.style.height=Math.min(input.scrollHeight,200)+'px'; });
 input.addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); if(input.value.trim()) ask(); } });
 sendBtn.onclick=ask;
+// Voice input: free, built into the browser (Chrome/Android), no key or server
+var micBtn=document.getElementById('mic');
+var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(!SR){ micBtn.style.display='none'; }
+else{
+  var rec=new SR(); rec.lang='en-US'; rec.interimResults=true; rec.continuous=false;
+  var listening=false, baseText='';
+  rec.onresult=function(e){
+    var t=''; for(var i=0;i<e.results.length;i++){ t+=e.results[i][0].transcript; }
+    input.value=(baseText?baseText+' ':'')+t; sendBtn.disabled=!input.value.trim();
+    input.style.height='auto'; input.style.height=Math.min(input.scrollHeight,200)+'px';
+  };
+  rec.onend=function(){ listening=false; micBtn.classList.remove('recording'); };
+  rec.onerror=function(){ listening=false; micBtn.classList.remove('recording'); };
+  micBtn.onclick=function(){
+    if(listening){ rec.stop(); return; }
+    baseText=input.value.trim(); listening=true; micBtn.classList.add('recording');
+    try{ rec.start(); }catch(e){ listening=false; micBtn.classList.remove('recording'); }
+  };
+}
 async function ask(){
   var text=input.value.trim(); if(!text) return;
   input.value=''; sendBtn.disabled=true; input.style.height='auto';
