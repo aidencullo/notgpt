@@ -40,6 +40,8 @@ header small{font-weight:400;color:#8e8e8e}
 .msg.ai pre{background:#f7f7f7;padding:12px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:14px}
 .msg.ai code{font-family:ui-monospace,Menlo,monospace;font-size:14px}
 .msg.ai p{margin:0 0 12px}
+.msg.ai a{color:#1a73e8}
+.msg.ai .via{font-size:12px;color:#8e8e8e;margin-top:6px}
 .typing{color:#888}
 #composer{padding:0 20px 12px}
 .box{max-width:768px;margin:0 auto;background:#fff;border:1px solid #e5e5e5;border-radius:28px;box-shadow:0 4px 20px rgba(0,0,0,.08);padding:10px 12px 10px 20px;display:flex;align-items:flex-end;gap:10px}
@@ -56,7 +58,7 @@ header small{font-weight:400;color:#8e8e8e}
 <div class="newchat" id="newChat"><span class="icon">＋</span> New chat</div>
 <div id="history"></div>
 <div class="key">Provider<br><select id="provider" style="width:100%;margin-top:6px;padding:7px;border:1px solid #d9d9d9;border-radius:8px">
-<option value="auto">Free, no key (Kilo, then Pollinations)</option>
+<option value="auto">Free, no key (Free.ai, then Kilo, then Pollinations)</option>
 <option value="groq">Groq — free key, fastest, 1,000/day</option>
 <option value="openrouter">OpenRouter — free key, 50/day</option>
 <option value="pollinations">Pollinations — free key, skips 45s wait</option>
@@ -113,7 +115,7 @@ function renderText(t){
   var html = '';
   parts.forEach(function(p,i){
     if(i%2===1){ html += '<pre><code>'+esc(p.replace(/^[a-z]+\n/i,''))+'</code></pre>'; }
-    else { html += esc(p).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\n/g,'<br>'); }
+    else { html += esc(p).replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\n/g,'<br>'); }
   });
   return html;
 }
@@ -124,7 +126,7 @@ function render(){
     var d=document.createElement('div');
     d.className='msg '+m.role;
     if(m.role==='user'){ d.innerHTML='<div class="bubble"></div>'; d.firstChild.textContent=m.content; }
-    else { d.innerHTML='<div class="avatar">n</div><div class="body">'+renderText(m.content)+'</div>'; }
+    else { d.innerHTML='<div class="avatar">n</div><div class="body">'+renderText(m.content)+(m.via?'<div class="via">via '+m.via+'</div>':'')+'</div>'; }
     box.appendChild(d);
   });
   document.getElementById('chat').scrollTop = document.getElementById('chat').scrollHeight;
@@ -164,20 +166,23 @@ async function ask(){
   var done = false;
   // 1. Keyed provider first, if chosen
   if(provider==='groq' && key){
-    try{ messages[messages.length-1].content = await tryOpenAI('https://api.groq.com/openai/v1/chat/completions','openai/gpt-oss-20b',hist,key); done=true; }catch(e){}
+    try{ messages[messages.length-1].content = await tryOpenAI('https://api.groq.com/openai/v1/chat/completions','openai/gpt-oss-20b',hist,key); messages[messages.length-1].via='Groq'; done=true; }catch(e){}
   }
   if(!done && provider==='openrouter' && key){
-    try{ messages[messages.length-1].content = await tryOpenAI('https://openrouter.ai/api/v1/chat/completions','openrouter/free',hist,key); done=true; }catch(e){}
+    try{ messages[messages.length-1].content = await tryOpenAI('https://openrouter.ai/api/v1/chat/completions','openrouter/free',hist,key); messages[messages.length-1].via='OpenRouter'; done=true; }catch(e){}
   }
   if(!done && provider==='pollinations' && key){
     try{
       var res=await fetch('https://text.pollinations.ai/',{method:'POST',headers:pollHeaders(),body:JSON.stringify({model:'openai',messages:hist})});
-      var reply=await res.text(); if(reply) { messages[messages.length-1].content=reply; done=true; }
+      var reply=await res.text(); if(reply) { messages[messages.length-1].content=reply; messages[messages.length-1].via='Pollinations'; done=true; }
     }catch(e){}
   }
-  // 2. Free, no key: Kilo Gateway (Nemotron free, open model), then Pollinations
+  // 2. Free, no key: Free.ai (Qwen3-8B, CORS allows this site) first, then Kilo Gateway, then Pollinations
   if(!done && (provider==='auto')){
-    try{ messages[messages.length-1].content = await tryOpenAI('https://api.kilo.ai/api/gateway/v1/chat/completions','nvidia/nemotron-3.5-lightning:free',hist,''); done=true; }catch(e){}
+    try{ messages[messages.length-1].content = await tryOpenAI('https://api.free.ai/v1/chat/completions','qwen3-8b',hist,''); messages[messages.length-1].via='Free.ai'; done=true; }catch(e){}
+  }
+  if(!done && (provider==='auto')){
+    try{ messages[messages.length-1].content = await tryOpenAI('https://api.kilo.ai/api/gateway/v1/chat/completions','nvidia/nemotron-3.5-lightning:free',hist,''); messages[messages.length-1].via='Kilo'; done=true; }catch(e){}
   }
   if(!done){
     try{
@@ -185,15 +190,15 @@ async function ask(){
       var reply2=await res2.text(); if(!reply2) throw new Error('empty');
       if(reply2.indexOf('Free limit reached')!==-1){
         messages.pop();
-        messages.push({role:'assistant',content:'Free limit: Pollinations allows 1 reply every 45 seconds without a key. Try again in about '+rateWait(reply2)+' seconds — or pick Groq in the sidebar and paste a free key there, it allows 14,400 replies a day.'});
+        messages.push({role:'assistant',content:'Free limit: Pollinations allows 1 reply every 45 seconds without a key. Try again in about '+rateWait(reply2)+' seconds — or pick Groq in the sidebar and paste a free key there, it allows 1,000 replies a day.'});
       } else {
-        messages[messages.length-1].content=reply2;
+        messages[messages.length-1].content=reply2; messages[messages.length-1].via='Pollinations';
       }
       done=true;
     }catch(e){
       try{
         var res3=await fetch('https://text.pollinations.ai/'+encodeURIComponent(text)+'?model=openai');
-        messages[messages.length-1].content=await res3.text(); done=true;
+        messages[messages.length-1].content=await res3.text(); messages[messages.length-1].via='Pollinations'; done=true;
       }catch(e2){ messages[messages.length-1].content='Sorry, that failed. Try again in a few seconds, or add a free Groq key in the sidebar.'; }
     }
   }
