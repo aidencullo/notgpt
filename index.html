@@ -107,6 +107,26 @@ async function tryOpenAI(url, model, msgs, key){
   if(!c) throw new Error('empty');
   return c;
 }
+// Streaming version: tokens appear as they arrive, so a slow free backend
+// doesn't sit on "..." for a minute. Falls back to the non-streaming call.
+async function tryOpenAIStream(url, model, msgs, key, onChunk){
+  var h={'Content-Type':'application/json'}; if(key) h['Authorization']='Bearer '+key;
+  var res=await fetch(url,{method:'POST',headers:h,body:JSON.stringify({model:model,messages:msgs,stream:true})});
+  if(!res.ok || !res.body) throw new Error('HTTP '+res.status);
+  var reader=res.body.getReader(); var dec=new TextDecoder(); var buf=''; var out='';
+  while(true){
+    var r=await reader.read(); if(r.done) break;
+    buf+=dec.decode(r.value,{stream:true});
+    var parts=buf.split('\n'); buf=parts.pop();
+    for(var i=0;i<parts.length;i++){
+      var t=parts[i].trim(); if(t.indexOf('data:')!==0) continue;
+      var d=t.slice(5).trim(); if(!d || d==='[DONE]') continue;
+      try{ var j=JSON.parse(d); var c=j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content; if(c){ out+=c; onChunk(out); } }catch(e){}
+    }
+  }
+  if(!out) throw new Error('empty');
+  return out;
+}
 var current = null;
 var messages = [];
 var box = document.getElementById('messages');
@@ -177,39 +197,50 @@ else{
     try{ rec.start(); }catch(e){ listening=false; micBtn.classList.remove('recording'); }
   };
 }
+var busy=false;
 async function ask(){
+  if(busy) return; // one reply at a time — a second send mid-reply corrupted the first
   var text=input.value.trim(); if(!text) return;
+  busy=true;
   input.value=''; sendBtn.disabled=true; input.style.height='auto';
   messages.push({role:'user',content:text});
-  messages.push({role:'assistant',content:'...'});
+  var replyMsg={role:'assistant',content:'...'};
+  messages.push(replyMsg);
   render();
-  var last = box.lastElementChild;
   var provider = localStorage.getItem('notgpt-provider') || 'auto';
   var key = (localStorage.getItem('notgpt-key') || '').trim();
-  var hist = messages.slice(0,-1);
+  // Clean history for the API: only role+content, no "..." placeholders, no via labels
+  var hist = messages.slice(0,-1).filter(function(m){return m.content!=='...';}).map(function(m){return {role:m.role,content:m.content};});
   var done = false;
+  var lastRender=0;
+  function live(t){ replyMsg.content=t; var now=Date.now(); if(now-lastRender>150){ lastRender=now; render(); } }
+  // Streamed OpenAI-compatible call: show tokens as they arrive, fall back to plain call
+  async function askStream(url, model, k, via){
+    try{ replyMsg.content=await tryOpenAIStream(url,model,hist,k,live); replyMsg.via=via; done=true; }
+    catch(e){ try{ replyMsg.content=await tryOpenAI(url,model,hist,k); replyMsg.via=via; done=true; }catch(e2){} }
+  }
   // 1. Keyed provider first, if chosen
   if(provider==='groq' && key){
-    try{ messages[messages.length-1].content = await tryOpenAI('https://api.groq.com/openai/v1/chat/completions','openai/gpt-oss-20b',hist,key); messages[messages.length-1].via='Groq'; done=true; }catch(e){}
+    await askStream('https://api.groq.com/openai/v1/chat/completions','openai/gpt-oss-20b',key,'Groq');
   }
   if(!done && provider==='openrouter' && key){
-    try{ messages[messages.length-1].content = await tryOpenAI('https://openrouter.ai/api/v1/chat/completions','openrouter/free',hist,key); messages[messages.length-1].via='OpenRouter'; done=true; }catch(e){}
+    await askStream('https://openrouter.ai/api/v1/chat/completions','openrouter/free',key,'OpenRouter');
   }
   if(!done && provider==='pollinations' && key){
     try{
       var res=await fetch('https://text.pollinations.ai/',{method:'POST',headers:pollHeaders(),body:JSON.stringify({model:'openai',messages:hist})});
-      var reply=await res.text(); if(reply) { messages[messages.length-1].content=reply; messages[messages.length-1].via='Pollinations'; done=true; }
+      var reply=await res.text(); if(reply) { replyMsg.content=reply; replyMsg.via='Pollinations'; done=true; }
     }catch(e){}
   }
   // 2. Free, no key: Free.ai (Qwen3-8B, CORS allows this site) first, then OVH (Qwen3.6-27B, verified in browser Dec 2), then Kilo Gateway, then Pollinations
   if(!done && (provider==='auto')){
-    try{ messages[messages.length-1].content = await tryOpenAI('https://api.free.ai/v1/chat/completions','qwen3-8b',hist,''); messages[messages.length-1].via='Free.ai'; done=true; }catch(e){}
+    await askStream('https://api.free.ai/v1/chat/completions','qwen3-8b','','Free.ai');
   }
   if(!done && (provider==='auto')){
-    try{ messages[messages.length-1].content = await tryOpenAI('https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions','Qwen3.6-27B',hist,''); messages[messages.length-1].via='OVH'; done=true; }catch(e){}
+    await askStream('https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions','Qwen3.6-27B','','OVH');
   }
   if(!done && (provider==='auto')){
-    try{ messages[messages.length-1].content = await tryOpenAI('https://api.kilo.ai/api/gateway/v1/chat/completions','nvidia/nemotron-3.5-lightning:free',hist,''); messages[messages.length-1].via='Kilo'; done=true; }catch(e){}
+    await askStream('https://api.kilo.ai/api/gateway/v1/chat/completions','nvidia/nemotron-3.5-lightning:free','','Kilo');
   }
   if(!done){
     try{
@@ -219,16 +250,17 @@ async function ask(){
         messages.pop();
         messages.push({role:'assistant',content:'Free limit: Pollinations allows 1 reply every 45 seconds without a key. Try again in about '+rateWait(reply2)+' seconds — or pick Groq in the sidebar and paste a free key there, it allows 1,000 replies a day.'});
       } else {
-        messages[messages.length-1].content=reply2; messages[messages.length-1].via='Pollinations';
+        replyMsg.content=reply2; replyMsg.via='Pollinations';
       }
       done=true;
     }catch(e){
       try{
         var res3=await fetch('https://text.pollinations.ai/'+encodeURIComponent(text)+'?model=openai');
-        messages[messages.length-1].content=await res3.text(); messages[messages.length-1].via='Pollinations'; done=true;
-      }catch(e2){ messages[messages.length-1].content='Sorry, that failed. Try again in a few seconds, or add a free Groq key in the sidebar.'; }
+        replyMsg.content=await res3.text(); replyMsg.via='Pollinations'; done=true;
+      }catch(e2){ replyMsg.content='Sorry, that failed — Free.ai, OVH and Pollinations all failed to answer. It is usually just a slow or overloaded free backend, so try again in a few seconds, or add a free Groq key in the sidebar.'; }
     }
   }
+  busy=false;
   save(); render();
 }
 render();
