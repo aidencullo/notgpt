@@ -202,10 +202,11 @@ var abortCtl=null;    // aborts the in-flight fetch/stream of the previous run
 var activeReply=null; // placeholder reply of the run currently in flight, if any
 async function ask(){
   var text=input.value.trim(); if(!text) return;
-  // A new send cancels the reply in progress: abort its request, drop its
-  // half-finished placeholder, and let the old run exit quietly at its next check.
+  // A new send stops the reply in progress but keeps it: abort its request,
+  // leave whatever partial answer arrived in place (mark it stopped if
+  // nothing arrived yet), and let the old run exit quietly at its next check.
   if(abortCtl) abortCtl.abort();
-  if(activeReply){ var ai=messages.indexOf(activeReply); if(ai!==-1) messages.splice(ai,1); activeReply=null; }
+  if(activeReply){ if(activeReply.content==='...') activeReply.content='(stopped)'; activeReply=null; }
   abortCtl=new AbortController();
   var myRun=++runId;
   var signal=abortCtl.signal;
