@@ -98,9 +98,9 @@ keyInput.addEventListener('change', function(){ localStorage.setItem('notgpt-key
 providerSel.addEventListener('change', function(){ localStorage.setItem('notgpt-provider', providerSel.value); });
 function pollHeaders(){ var h={'Content-Type':'application/json'}; var k=localStorage.getItem('notgpt-key'); if(k) h['Authorization']='Bearer '+k; return h; }
 function rateWait(t){ var m=/wait (\d+) seconds/.exec(t||''); return m?parseInt(m[1],10):45; }
-async function tryOpenAI(url, model, msgs, key){
+async function tryOpenAI(url, model, msgs, key, signal){
   var h={'Content-Type':'application/json'}; if(key) h['Authorization']='Bearer '+key;
-  var res=await fetch(url,{method:'POST',headers:h,body:JSON.stringify({model:model,messages:msgs})});
+  var res=await fetch(url,{method:'POST',headers:h,signal:signal,body:JSON.stringify({model:model,messages:msgs})});
   if(!res.ok) throw new Error('HTTP '+res.status);
   var j=await res.json();
   var c=j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
@@ -109,9 +109,9 @@ async function tryOpenAI(url, model, msgs, key){
 }
 // Streaming version: tokens appear as they arrive, so a slow free backend
 // doesn't sit on "..." for a minute. Falls back to the non-streaming call.
-async function tryOpenAIStream(url, model, msgs, key, onChunk){
+async function tryOpenAIStream(url, model, msgs, key, onChunk, signal){
   var h={'Content-Type':'application/json'}; if(key) h['Authorization']='Bearer '+key;
-  var res=await fetch(url,{method:'POST',headers:h,body:JSON.stringify({model:model,messages:msgs,stream:true})});
+  var res=await fetch(url,{method:'POST',headers:h,signal:signal,body:JSON.stringify({model:model,messages:msgs,stream:true})});
   if(!res.ok || !res.body) throw new Error('HTTP '+res.status);
   var reader=res.body.getReader(); var dec=new TextDecoder(); var buf=''; var out='';
   while(true){
@@ -197,14 +197,23 @@ else{
     try{ rec.start(); }catch(e){ listening=false; micBtn.classList.remove('recording'); }
   };
 }
-var busy=false;
+var runId=0;          // each send gets a new run id; an older run stops touching the chat
+var abortCtl=null;    // aborts the in-flight fetch/stream of the previous run
+var activeReply=null; // placeholder reply of the run currently in flight, if any
 async function ask(){
-  if(busy) return; // one reply at a time — a second send mid-reply corrupted the first
   var text=input.value.trim(); if(!text) return;
-  busy=true;
+  // A new send cancels the reply in progress: abort its request, drop its
+  // half-finished placeholder, and let the old run exit quietly at its next check.
+  if(abortCtl) abortCtl.abort();
+  if(activeReply){ var ai=messages.indexOf(activeReply); if(ai!==-1) messages.splice(ai,1); activeReply=null; }
+  abortCtl=new AbortController();
+  var myRun=++runId;
+  var signal=abortCtl.signal;
+  function alive(){ return myRun===runId; }
   input.value=''; sendBtn.disabled=true; input.style.height='auto';
   messages.push({role:'user',content:text});
   var replyMsg={role:'assistant',content:'...'};
+  activeReply=replyMsg;
   messages.push(replyMsg);
   render();
   var provider = localStorage.getItem('notgpt-provider') || 'auto';
@@ -216,35 +225,42 @@ async function ask(){
   function live(t){ replyMsg.content=t; var now=Date.now(); if(now-lastRender>150){ lastRender=now; render(); } }
   // Streamed OpenAI-compatible call: show tokens as they arrive, fall back to plain call
   async function askStream(url, model, k, via){
-    try{ replyMsg.content=await tryOpenAIStream(url,model,hist,k,live); replyMsg.via=via; done=true; }
-    catch(e){ try{ replyMsg.content=await tryOpenAI(url,model,hist,k); replyMsg.via=via; done=true; }catch(e2){} }
+    if(!alive()) return;
+    try{ replyMsg.content=await tryOpenAIStream(url,model,hist,k,live,signal); if(!alive()) return; replyMsg.via=via; done=true; }
+    catch(e){ if(!alive()) return; try{ replyMsg.content=await tryOpenAI(url,model,hist,k,signal); if(!alive()) return; replyMsg.via=via; done=true; }catch(e2){} }
   }
   // 1. Keyed provider first, if chosen
   if(provider==='groq' && key){
     await askStream('https://api.groq.com/openai/v1/chat/completions','openai/gpt-oss-20b',key,'Groq');
   }
+  if(!alive()) return;
   if(!done && provider==='openrouter' && key){
     await askStream('https://openrouter.ai/api/v1/chat/completions','openrouter/free',key,'OpenRouter');
   }
+  if(!alive()) return;
   if(!done && provider==='pollinations' && key){
     try{
-      var res=await fetch('https://text.pollinations.ai/',{method:'POST',headers:pollHeaders(),body:JSON.stringify({model:'openai',messages:hist})});
-      var reply=await res.text(); if(reply) { replyMsg.content=reply; replyMsg.via='Pollinations'; done=true; }
+      var res=await fetch('https://text.pollinations.ai/',{method:'POST',headers:pollHeaders(),signal:signal,body:JSON.stringify({model:'openai',messages:hist})});
+      var reply=await res.text(); if(!alive()) return; if(reply) { replyMsg.content=reply; replyMsg.via='Pollinations'; done=true; }
     }catch(e){}
   }
+  if(!alive()) return;
   // 2. Free, no key: Free.ai (Qwen3-8B, CORS allows this site) first, then OVH (Qwen3.6-27B, verified in browser Dec 2), then Kilo Gateway, then Pollinations
   if(!done && (provider==='auto')){
     await askStream('https://api.free.ai/v1/chat/completions','qwen3-8b','','Free.ai');
   }
+  if(!alive()) return;
   if(!done && (provider==='auto')){
     await askStream('https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions','Qwen3.6-27B','','OVH');
   }
+  if(!alive()) return;
   if(!done && (provider==='auto')){
     await askStream('https://api.kilo.ai/api/gateway/v1/chat/completions','nvidia/nemotron-3.5-lightning:free','','Kilo');
   }
+  if(!alive()) return;
   if(!done){
     try{
-      var res2=await fetch('https://text.pollinations.ai/',{method:'POST',headers:pollHeaders(),body:JSON.stringify({model:'openai',messages:hist})});
+      var res2=await fetch('https://text.pollinations.ai/',{method:'POST',headers:pollHeaders(),signal:signal,body:JSON.stringify({model:'openai',messages:hist})});
       var reply2=await res2.text(); if(!reply2) throw new Error('empty');
       if(reply2.indexOf('Free limit reached')!==-1){
         messages.pop();
@@ -254,13 +270,15 @@ async function ask(){
       }
       done=true;
     }catch(e){
+      if(!alive()) return;
       try{
-        var res3=await fetch('https://text.pollinations.ai/'+encodeURIComponent(text)+'?model=openai');
-        replyMsg.content=await res3.text(); replyMsg.via='Pollinations'; done=true;
-      }catch(e2){ replyMsg.content='Sorry, that failed — Free.ai, OVH and Pollinations all failed to answer. It is usually just a slow or overloaded free backend, so try again in a few seconds, or add a free Groq key in the sidebar.'; }
+        var res3=await fetch('https://text.pollinations.ai/'+encodeURIComponent(text)+'?model=openai',{signal:signal});
+        replyMsg.content=await res3.text(); if(!alive()) return; replyMsg.via='Pollinations'; done=true;
+      }catch(e2){ if(!alive()) return; replyMsg.content='Sorry, that failed — Free.ai, OVH and Pollinations all failed to answer. It is usually just a slow or overloaded free backend, so try again in a few seconds, or add a free Groq key in the sidebar.'; }
     }
   }
-  busy=false;
+  if(!alive()) return; // superseded by a newer send — the new run owns the chat now
+  activeReply=null;
   save(); render();
 }
 render();
