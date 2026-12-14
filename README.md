@@ -1,4 +1,4 @@
-# not GPT
+# notgpt
 
 A single-file ChatGPT-style chat UI. No build step, no backend, no account.
 
